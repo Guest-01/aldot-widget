@@ -8,8 +8,11 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -45,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.guest01.aldotwidget.BuildConfig
 import io.github.guest01.aldotwidget.R
 import io.github.guest01.aldotwidget.ui.onboarding.LoginStepHeader
 import io.github.guest01.aldotwidget.ui.onboarding.StepPosition
@@ -139,7 +143,13 @@ fun LoginScreen(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
+                    // 개발용 앱에서만 PC 크롬(chrome://inspect)으로 이 WebView 안을 들여다볼 수 있게 한다
+                    WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
                     WebView(context).apply {
+                        // AndroidView는 크기를 정하지 않으면 WRAP_CONTENT로 넣는다. 그러면 WebView가 화면 높이를 0으로 보고
+                        // 계산해서, html·body를 height: 100%로 짜는 페이지(카카오 로그인)는 높이 0이 되어 흰 화면만 남는다 (이슈 #1)
+                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                        diag("user agent: ${settings.userAgentString}")
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true // 사이트가 localStorage에 로그인 표시를 저장한다
                         CookieManager.getInstance().setAcceptCookie(true)
@@ -147,14 +157,29 @@ fun LoginScreen(
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
                         webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                view.openNonWebLink(request.url)
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                diag(
+                                    "navigate ${safeUrl(request.url)} main=${request.isForMainFrame} " +
+                                        "gesture=${request.hasGesture()} redirect=${request.isRedirect}",
+                                )
+                                return view.openNonWebLink(request.url)
+                            }
 
                             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                                diag("page started ${safeUrl(url)}")
                                 loading = true
                             }
 
+                            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                diag("load error ${error.errorCode} ${error.description} ${safeUrl(request.url)} main=${request.isForMainFrame}")
+                            }
+
+                            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                                diag("http ${response.statusCode} ${safeUrl(request.url)} main=${request.isForMainFrame}")
+                            }
+
                             override fun onPageFinished(view: WebView, url: String?) {
+                                diag("page finished ${safeUrl(url)}")
                                 loading = false
                                 Log.d(TAG, "page finished +${SystemClock.elapsedRealtime() - openedAt}ms")
                                 if (!siteVisible && !waitingForSite) {
@@ -237,9 +262,23 @@ private fun WebView.openNonWebLink(uri: Uri): Boolean {
     intent.selector = null
     try {
         context.startActivity(intent)
+        diag("opened other app: scheme=${intent.scheme} package=${intent.`package`}")
     } catch (e: ActivityNotFoundException) {
         // 해당 앱이 없으면 페이지가 지정한 웹 대체 주소로 이동
-        intent.getStringExtra("browser_fallback_url")?.let(::loadUrl)
+        val fallback = intent.getStringExtra("browser_fallback_url")
+        diag("no app for scheme=${intent.scheme} package=${intent.`package`}, fallback=${safeUrl(fallback)}")
+        fallback?.let(::loadUrl)
     }
     return true
+}
+
+/** 진단 로그. 개발용 앱에서만 남긴다 (logcat 태그 AldotLogin) */
+private fun diag(message: String) {
+    if (BuildConfig.DEBUG) Log.d(TAG, message)
+}
+
+/** 로그에 남길 주소: 로그인 코드·토큰이 들어갈 수 있는 쿼리와 # 뒤는 빼고 scheme://host/path만 */
+private fun safeUrl(url: Any?): String {
+    val uri = (url as? Uri) ?: url?.toString()?.let(Uri::parse) ?: return "null"
+    return "${uri.scheme}://${uri.host.orEmpty()}${uri.path.orEmpty()}"
 }
