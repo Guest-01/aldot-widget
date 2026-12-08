@@ -1,5 +1,6 @@
 package io.github.guest01.aldotwidget.ui.main
 
+import io.github.guest01.aldotwidget.data.Line
 import io.github.guest01.aldotwidget.data.Quota
 import io.github.guest01.aldotwidget.data.RefreshPolicy
 import io.github.guest01.aldotwidget.data.UsageSnapshot
@@ -73,7 +74,14 @@ internal object HomeText {
     fun daysLeft(period: UsagePeriod) = if (period.daysLeft == 0) "오늘까지" else "${period.daysLeft}일 남음"
 
     /** 예: "티플러스 · LG U+망". 알닷 회선은 모두 LG U+망이다 */
-    fun carrier(snapshot: UsageSnapshot) = listOfNotNull(snapshot.partnerName, "LG U+망").joinToString(" · ")
+    fun carrier(snapshot: UsageSnapshot) = carrier(snapshot.partnerName)
+
+    fun carrier(partnerName: String?) = listOfNotNull(partnerName, "LG U+망").joinToString(" · ")
+
+    /** 회선 정보 카드의 '구분' 줄. 선불·자녀 회선만 (보통 회선은 null이라 줄이 없다) */
+    fun lineKinds(line: Line): String? =
+        listOfNotNull("선불".takeIf { line.prepaid }, "자녀".takeIf { line.child }).takeIf { it.isNotEmpty() }
+            ?.joinToString(" · ", postfix = " 회선")
 
     /** 위쪽 계기판 아래 한 줄. 남은 날에 맞춰 하루에 쓸 수 있는 양, 다 썼거나 마지막 날이면 그 안내 */
     fun dataPill(data: Quota?, period: UsagePeriod?, remainDays: Int?): String? {

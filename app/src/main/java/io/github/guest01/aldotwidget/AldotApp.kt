@@ -3,6 +3,7 @@ package io.github.guest01.aldotwidget
 import android.app.Application
 import android.content.Context
 import android.webkit.WebSettings
+import io.github.guest01.aldotwidget.data.LineChoiceStore
 import io.github.guest01.aldotwidget.data.Notifier
 import io.github.guest01.aldotwidget.data.RefreshLog
 import io.github.guest01.aldotwidget.data.SessionManager
@@ -11,6 +12,8 @@ import io.github.guest01.aldotwidget.data.UsageRepository
 import io.github.guest01.aldotwidget.data.UsageStore
 import io.github.guest01.aldotwidget.data.UsageSync
 import io.github.guest01.aldotwidget.data.api.AldotApi
+import io.github.guest01.aldotwidget.data.api.FakeLinesInterceptor
+import io.github.guest01.aldotwidget.data.api.ResponseShapeLogger
 import io.github.guest01.aldotwidget.data.api.TokenRefreshInterceptor
 import io.github.guest01.aldotwidget.data.api.WebViewCookieJar
 import io.github.guest01.aldotwidget.update.UpdateChecker
@@ -68,6 +71,15 @@ class AppContainer(private val context: Context) {
         .addInterceptor(
             TokenRefreshInterceptor(AldotApi.DEFAULT_BASE_URL.resolve(AldotApi.REFRESH_PATH)!!)
         )
+        .apply {
+            // 개발용 앱에서만:
+            // - 가짜 다회선 (DemoReceiver state=lines로 켤 때만 동작)
+            // - 회선·사용량 응답의 구조(값 없이)를 logcat ApiShape 태그로 남긴다. 가짜 회선보다 안쪽이라 실제 서버 응답을 본다
+            if (BuildConfig.DEBUG) {
+                addInterceptor(FakeLinesInterceptor(context))
+                addInterceptor(ResponseShapeLogger(setOf(AldotApi.LINE_INFO_PATH, AldotApi.REAL_TIME_PATH)))
+            }
+        }
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -77,6 +89,7 @@ class AppContainer(private val context: Context) {
     val sessionManager = SessionManager(api)
     val usageStore = UsageStore(context)
     val settingsStore = SettingsStore(context)
+    val lineChoices = LineChoiceStore(context)
     val refreshScheduler = RefreshScheduler(context, settingsStore)
     val notifier = Notifier(context)
     val usageSync = UsageSync(

@@ -64,6 +64,9 @@ internal object WidgetText {
         }
     }
 
+    /** 회선 끝자리를 앞에 붙인다. 예: ("34**", "20:08 기준") → "34** · 20:08 기준" */
+    fun withTag(tag: String?, text: String) = if (tag.isNullOrEmpty()) text else "$tag · $text"
+
     /** "5.7 GB" → ("5.7", "GB"). 1×1 고리 안에 숫자와 단위를 두 줄로 쓰기 위해 나눈다. */
     fun splitUnit(text: String): Pair<String, String> {
         val space = text.lastIndexOf(' ')

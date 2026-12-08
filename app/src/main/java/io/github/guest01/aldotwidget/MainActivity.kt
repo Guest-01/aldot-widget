@@ -43,7 +43,10 @@ import io.github.guest01.aldotwidget.ui.onboarding.WelcomeScreen
 import io.github.guest01.aldotwidget.ui.onboarding.onboardingSteps
 import io.github.guest01.aldotwidget.ui.settings.SettingsScreen
 import io.github.guest01.aldotwidget.ui.theme.AldotWidgetTheme
+import io.github.guest01.aldotwidget.ui.lines.LinePickerMode
+import io.github.guest01.aldotwidget.ui.lines.LinePickerScreen
 import io.github.guest01.aldotwidget.widget.SquareWidgetReceiver
+import io.github.guest01.aldotwidget.widget.WidgetPinnedReceiver
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -115,15 +118,26 @@ private fun AldotRoot(
         }
     }
 
-    val addWidget: () -> Unit = {
-        // 런처에 "이 위젯을 홈 화면에 추가할까요?" 창을 띄워 달라고 요청한다 (Android 8+ 표준 기능)
+    // 회선이 둘 이상이면 위젯 추가 전에 앱 안에서 회선부터 고른다
+    var showLinePicker by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showLinePicker) { showLinePicker = false }
+    val pinWidget: (entrId: String?) -> Unit = { entrId ->
+        // 런처에 "이 위젯을 홈 화면에 추가할까요?" 창을 띄워 달라고 요청한다 (Android 8+ 표준 기능).
+        // 고른 회선은 미리 적어 두고, 위젯이 놓이면(설정 창 또는 완료 알림) 그 위젯에 붙인다
         scope.launch {
-            val supported = GlanceAppWidgetManager(context)
-                .requestPinGlanceAppWidget(SquareWidgetReceiver::class.java)
+            if (entrId != null) viewModel.prepareWidgetPin(entrId)
+            val supported = GlanceAppWidgetManager(context).requestPinGlanceAppWidget(
+                SquareWidgetReceiver::class.java,
+                successCallback = if (entrId != null) WidgetPinnedReceiver.callback(context) else null,
+            )
             if (!supported) {
                 Toast.makeText(context, "이 홈 화면 앱은 위젯 추가 요청을 지원하지 않아요. 홈 화면을 길게 눌러 추가해 주세요", Toast.LENGTH_LONG).show()
             }
         }
+    }
+    val addWidget: () -> Unit = {
+        val ready = state as? MainUiState.Ready
+        if (ready != null && ready.lines.size >= 2) showLinePicker = true else pinWidget(null)
     }
 
     // 첫 실행에서 환영 화면을 지나 로그인으로 갔는지 (로그인 화면의 뒤로 가기로 돌아올 수 있다)
@@ -179,8 +193,18 @@ private fun AldotRoot(
                         modifier = modifier,
                         openSheetOnStart = openSheetOnStart,
                     )
+                    showLinePicker && s.lines.size >= 2 -> LinePickerScreen(
+                        lines = s.lines,
+                        snapshots = s.snapshots,
+                        initial = s.selectedLine?.entrId,
+                        mode = LinePickerMode.APP,
+                        onConfirm = { line -> showLinePicker = false; pinWidget(line.entrId) },
+                        onClose = { showLinePicker = false },
+                        modifier = modifier,
+                    )
                     else -> HomeScreen(
                         ready = s,
+                        onSelectLine = viewModel::selectHomeLine,
                         showBatteryWarning = !ignoringBatteryOptimizations,
                         onFixBattery = { batteryLauncher.launch(batteryExemptionIntent(context)) },
                         onRefresh = viewModel::refreshFromButton,

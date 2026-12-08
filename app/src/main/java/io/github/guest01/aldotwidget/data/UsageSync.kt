@@ -21,6 +21,20 @@ import java.io.IOException
  * 사용자가 앱·위젯을 보고 있을 때(fromBackground=false)는 화면에 이미 "로그인 필요"가 보이므로 보내지 않고,
  * 이미 만료 상태였다면 같은 알림을 반복하지 않는다.
  */
+/**
+ * 조회 결과를 저장 상태에 합친다. 이번에 조회하지 못한 회선(대표회선 말고)은 이전 값을 남기고,
+ * 목록에서 사라진 회선(해지 등)과 볼 수 없게 된 회선의 값은 지운다.
+ */
+internal fun UsageState.withAccount(account: AccountUsage): UsageState {
+    val keep = account.lines.filter { it.queryable }.map { it.entrId }.toSet()
+    val merged = snapshots.filterKeys { it in keep } + account.snapshots
+    return copy(
+        lines = account.lines,
+        snapshots = merged,
+        snapshot = merged[account.representative.entrId],
+    )
+}
+
 internal fun shouldNotifyNeedLogin(previous: SyncStatus, current: SyncStatus, fromBackground: Boolean) =
     fromBackground && current == SyncStatus.NEED_LOGIN && previous != SyncStatus.NEED_LOGIN
 
@@ -48,10 +62,8 @@ class UsageSync(
         val previous = store.state.first().status
         val status = try {
             extendSessionIfDue()
-            val snapshot = repository.fetchUsage()
-            store.update {
-                it.copy(snapshot = snapshot, status = SyncStatus.OK, errorMessage = null, refreshingSince = null)
-            }
+            val account = repository.fetchAccount()
+            store.update { it.withAccount(account).copy(status = SyncStatus.OK, errorMessage = null, refreshingSince = null) }
             SyncStatus.OK
         } catch (e: AldotException.NeedLogin) {
             // 토큰 만료: 마지막 값은 남겨 두고 상태만 바꾼다
@@ -192,7 +204,11 @@ class UsageSync(
     private suspend fun demoRefresh(): SyncStatus {
         delay(DEMO_REFRESH_MILLIS)
         store.update {
-            it.copy(snapshot = sampleSnapshot(), status = SyncStatus.OK, errorMessage = null, refreshingSince = null)
+            // 샘플은 회선이 하나인 계정처럼 보인다 (실제 회선 목록이 남아 있으면 그쪽 값이 보이므로 비운다)
+            it.copy(
+                snapshot = sampleSnapshot(), lines = emptyList(), snapshots = emptyMap(),
+                status = SyncStatus.OK, errorMessage = null, refreshingSince = null,
+            )
         }
         refreshLog.append("demo OK")
         updateWidgets()

@@ -16,6 +16,8 @@ data class LineInfoResponse(
     val resultCode: String? = null,
     val resultMsg: String? = null,
     val entrSvcList: List<LineDto>? = null,
+    /** 대표회선. entrSvcList의 항목과 같은 모양이고, entrId로 목록의 어느 회선인지 찾는다 */
+    val erpEntrSvcInfo: LineDto? = null,
 )
 
 @Serializable
@@ -28,6 +30,13 @@ data class LineDto(
     val mvnopPtnNm: String? = null,
     /** 요금제 이름 */
     val ppNm: String? = null,
+    /** "N"이면 파트너사가 사용량 정보를 주지 않는 회선 (사이트도 조회하지 않고 안내만 띄운다) */
+    val ptnSlcrOfrYn: String? = null,
+    /** "Y"면 선불 회선 */
+    val ppayAcntYn: String? = null,
+    /** "Y"면 자녀 회선 */
+    val childYn: String? = null,
+    // encnTlnoUnMask(가리지 않은 전체 번호)도 오지만 쓰지 않는다. 선언하지 않아서 읽지도 저장하지도 않는다
 )
 
 @Serializable

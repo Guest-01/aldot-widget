@@ -6,4 +6,12 @@
     <style name="Theme.AldotWidget" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/app_background</item>
     </style>
+
+    <!-- 위젯 회선 고르기 창. 회선이 하나뿐이면 그리기 전에 바로 닫히므로, 그동안 빈 화면이 번쩍이지 않게 투명하게 시작한다.
+         화면을 그리면 Compose가 바탕을 칠한다. 어두운 모드는 부모(Theme.AldotWidget)의 values-night 값을 따른다. -->
+    <style name="Theme.AldotWidget.Picker">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

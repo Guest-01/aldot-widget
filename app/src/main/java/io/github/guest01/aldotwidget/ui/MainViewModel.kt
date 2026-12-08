@@ -8,6 +8,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.guest01.aldotwidget.AldotApp
 import io.github.guest01.aldotwidget.data.AppSettings
 import io.github.guest01.aldotwidget.data.ErrorText
+import io.github.guest01.aldotwidget.data.Line
+import io.github.guest01.aldotwidget.data.LineChoiceStore
 import io.github.guest01.aldotwidget.data.RefreshInterval
 import io.github.guest01.aldotwidget.data.RefreshPolicy
 import io.github.guest01.aldotwidget.data.SessionManager
@@ -34,7 +36,16 @@ sealed interface MainUiState {
     data object Loading : MainUiState
     data object NeedLogin : MainUiState
     data class Ready(
+        /** 홈에 그릴 사용량. 고른 회선을 볼 수 없으면(lineUnavailable) 대표회선 값이고, 갱신 시각에만 쓴다 */
         val snapshot: UsageSnapshot,
+        /** 계정의 회선 목록. 둘 이상이면 홈 위에 회선 칩이 나온다 */
+        val lines: List<Line> = emptyList(),
+        /** 회선별 사용량 (위젯 회선 고르기의 미리 보기와 남은 양) */
+        val snapshots: Map<String, UsageSnapshot> = emptyMap(),
+        /** 홈에서 고른 회선 (마지막으로 본 회선, 없으면 대표회선) */
+        val selectedLine: Line? = null,
+        /** 고른 회선의 사용량이 없다 (파트너사가 정보를 주지 않는 회선 등). 계기판 대신 안내를 보여 준다 */
+        val lineUnavailable: Boolean = false,
         val refreshing: Boolean = false,
         /** 새로고침이 실패해도 이전 값은 계속 보여 주고, 오류만 따로 표시한다 */
         val error: String? = null,
@@ -49,14 +60,26 @@ sealed interface MainUiState {
  * 저장된 상태 + 지금 새로고침 중인지 → 화면 상태. 안드로이드에 의존하지 않아 단위 테스트할 수 있다.
  * 위젯 버튼으로 시작된 갱신(refreshingSince)도 앱 화면에 "갱신 중"으로 보인다.
  */
-internal fun toUiState(stored: UsageState, refreshing: Boolean, now: Long = System.currentTimeMillis()): MainUiState {
-    val snapshot = stored.snapshot
+internal fun toUiState(
+    stored: UsageState,
+    refreshing: Boolean,
+    homeLineId: String? = null,
+    now: Long = System.currentTimeMillis(),
+): MainUiState {
+    // 고른 회선이 목록에 없으면(해지, 다른 계정) 대표회선
+    val selected = stored.line(homeLineId) ?: stored.representative
+    val selectedSnapshot = stored.snapshotFor(selected?.entrId)
+    val snapshot = selectedSnapshot ?: stored.snapshotFor(null) ?: stored.snapshots.values.firstOrNull()
     val anyRefreshing = refreshing || RefreshPolicy.isRefreshing(stored.refreshingSince, now)
     return when {
         // 로그인 직후 첫 조회 중에는 로그인 화면 대신 로딩을 보여 준다
         stored.status == SyncStatus.NEED_LOGIN -> if (refreshing) MainUiState.Loading else MainUiState.NeedLogin
         snapshot != null -> MainUiState.Ready(
             snapshot = snapshot,
+            lines = stored.lines,
+            snapshots = stored.snapshots,
+            selectedLine = selected,
+            lineUnavailable = selectedSnapshot == null,
             refreshing = anyRefreshing,
             error = if (stored.status == SyncStatus.ERROR) stored.errorMessage else null,
             lastRequestedAt = stored.lastRequestedAt,
@@ -82,6 +105,7 @@ class MainViewModel(
     private val repository: UsageRepository,
     private val session: SessionManager,
     private val settingsStore: SettingsStore,
+    private val lineChoices: LineChoiceStore,
     private val scheduler: RefreshScheduler,
     /** 업데이트 확인·설치. 앱 전체에서 하나라서 화면이 다시 만들어져도 받는 중인 상태가 이어진다 */
     val updates: UpdateManager,
@@ -89,7 +113,9 @@ class MainViewModel(
 
     private val refreshing = MutableStateFlow(false)
 
-    val state: StateFlow<MainUiState> = combine(store.state, refreshing, ::toUiState)
+    val state: StateFlow<MainUiState> = combine(store.state, refreshing, lineChoices.homeLine) { stored, busy, homeLine ->
+        toUiState(stored, busy, homeLine)
+    }
         // 화면이 구독하는 동안만 흐름을 유지 (화면 회전 같은 5초 미만의 끊김은 유지)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MainUiState.Loading)
 
@@ -112,6 +138,14 @@ class MainViewModel(
             sync.redrawWidgets()
         }
     }
+
+    /** 홈의 회선 칩. 고른 회선을 기억해서 다음에 열어도 그 회선부터 보여 준다 */
+    fun selectHomeLine(entrId: String) {
+        viewModelScope.launch { lineChoices.setHomeLine(entrId) }
+    }
+
+    /** 앱에서 위젯 추가를 요청하기 직전: 고른 회선을 적어 두면 위젯이 놓일 때 그 회선이 붙는다 */
+    suspend fun prepareWidgetPin(entrId: String) = lineChoices.setPendingPin(entrId)
 
     fun completeOnboarding() {
         viewModelScope.launch { settingsStore.setOnboardingCompleted() }
@@ -167,6 +201,7 @@ class MainViewModel(
                     repository = container.usageRepository,
                     session = container.sessionManager,
                     settingsStore = container.settingsStore,
+                    lineChoices = container.lineChoices,
                     scheduler = container.refreshScheduler,
                     updates = container.updates,
                 )

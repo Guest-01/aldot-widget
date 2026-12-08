@@ -1,11 +1,13 @@
 package io.github.guest01.aldotwidget.ui
 
+import io.github.guest01.aldotwidget.data.Line
 import io.github.guest01.aldotwidget.data.Quota
 import io.github.guest01.aldotwidget.data.SyncStatus
 import io.github.guest01.aldotwidget.data.UsageSnapshot
 import io.github.guest01.aldotwidget.data.UsageState
 import io.github.guest01.aldotwidget.data.UsageStateJson
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
@@ -52,6 +54,38 @@ class UiStateTest {
         val needLogin = UsageState(snapshot, SyncStatus.NEED_LOGIN)
         assertEquals(MainUiState.NeedLogin, toUiState(needLogin, refreshing = false))
         assertEquals(MainUiState.Loading, toUiState(needLogin, refreshing = true))
+    }
+
+    private val rep = Line("A", "XA", "010-12**-34**", representative = true)
+    private val other = Line("B", "XB", "010-55**-12**")
+    private val hidden = Line("C", "XC", "010-77**-90**", queryable = false)
+    private val multi = UsageState(
+        snapshot = snapshot, status = SyncStatus.OK,
+        lines = listOf(rep, other, hidden),
+        snapshots = mapOf("A" to snapshot, "B" to snapshot.copy(planName = "다른 요금제")),
+    )
+
+    @Test
+    fun `여러 회선, 고른 회선이 없으면 대표회선, 고르면 그 회선`() {
+        val first = toUiState(multi, refreshing = false) as MainUiState.Ready
+        assertEquals(rep, first.selectedLine)
+        assertEquals("요금제", first.snapshot.planName)
+        assertEquals(3, first.lines.size)
+
+        val picked = toUiState(multi, refreshing = false, homeLineId = "B") as MainUiState.Ready
+        assertEquals(other, picked.selectedLine)
+        assertEquals("다른 요금제", picked.snapshot.planName)
+        assertFalse(picked.lineUnavailable)
+    }
+
+    @Test
+    fun `여러 회선, 볼 수 없는 회선을 고르면 안내, 목록에 없는 회선이면 대표회선`() {
+        val hiddenUi = toUiState(multi, refreshing = false, homeLineId = "C") as MainUiState.Ready
+        assertEquals(hidden, hiddenUi.selectedLine)
+        assertTrue(hiddenUi.lineUnavailable)
+
+        val gone = toUiState(multi, refreshing = false, homeLineId = "Z") as MainUiState.Ready
+        assertEquals(rep, gone.selectedLine)
     }
 
     @Test

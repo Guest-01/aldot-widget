@@ -44,4 +44,10 @@ class WidgetTextTest {
         assertEquals(WidgetLayout.WIDE, WidgetLayout.of(DpSize(360.dp, 210.dp))) // Pixel 4×2
         assertEquals(WidgetLayout.TINY, WidgetLayout.of(DpSize(90.dp, 210.dp))) // 1×2도 1×1 모양
     }
+
+    @Test
+    fun `회선 끝자리는 시각 줄 앞에 붙는다`() {
+        assertEquals("34** · 20:08 기준", WidgetText.withTag("34**", "20:08 기준"))
+        assertEquals("20:08 기준", WidgetText.withTag(null, "20:08 기준"))
+    }
 }

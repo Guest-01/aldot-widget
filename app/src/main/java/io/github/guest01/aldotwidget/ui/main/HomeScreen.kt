@@ -36,7 +36,13 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -63,6 +69,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -81,6 +89,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import io.github.guest01.aldotwidget.R
+import io.github.guest01.aldotwidget.data.Line
+import io.github.guest01.aldotwidget.data.LineLabels
 import io.github.guest01.aldotwidget.data.Quota
 import io.github.guest01.aldotwidget.data.RefreshPolicy
 import io.github.guest01.aldotwidget.data.UsageFormat
@@ -117,9 +127,12 @@ fun HomeScreen(
     onAddWidget: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onSelectLine: (String) -> Unit = {},
 ) {
     val colors = AldotTheme.colors
     val snapshot = ready.snapshot
+    // 고른 회선을 볼 수 없으면 계기판·음성·문자 대신 안내. 회선 정보 카드는 고른 회선의 것으로
+    val unavailable = ready.lineUnavailable && ready.selectedLine != null
     val status = HomeText.status(ready, cooldownClock(ready.lastRequestedAt), ZoneId.systemDefault())
     val period = HomeText.period(snapshot)
     LightStatusBarIcons()
@@ -132,7 +145,17 @@ fun HomeScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Hero(snapshot.data, HomeText.dataPill(snapshot.data, period, snapshot.remainDays), status, onRefresh, onOpenSettings)
+                Hero(
+                    data = snapshot.data,
+                    pill = HomeText.dataPill(snapshot.data, period, snapshot.remainDays),
+                    status = status,
+                    onRefresh = onRefresh,
+                    onOpenSettings = onOpenSettings,
+                    lines = ready.lines,
+                    selectedLine = ready.selectedLine,
+                    unavailable = unavailable,
+                    onSelectLine = onSelectLine,
+                )
                 Column(Modifier.widthIn(max = MaxContentWidth).fillMaxWidth().padding(horizontal = 20.dp)) {
                     if (status.failed) {
                         Banner(
@@ -153,17 +176,30 @@ fun HomeScreen(
                             modifier = Modifier.padding(top = if (status.failed) 8.dp else 16.dp),
                         )
                     }
-                    Row(
-                        Modifier.padding(top = 16.dp).fillMaxWidth().height(IntrinsicSize.Min),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        QuotaCard(
-                            "음성", R.drawable.ic_phone, snapshot.voice, HomeText::voiceMinutes, "분",
-                            Modifier.weight(1f),
+                    val line = ready.selectedLine
+                    if (unavailable && line != null) {
+                        UnavailableCard(line, Modifier.padding(top = 16.dp))
+                        LineCard(
+                            planName = line.planName, partnerName = line.partnerName, phone = line.phoneMasked,
+                            kinds = HomeText.lineKinds(line), period = null, modifier = Modifier.padding(top = 12.dp),
+                            showPeriod = false,
                         )
-                        QuotaCard("문자", R.drawable.ic_message, snapshot.sms, { "$it" }, "건", Modifier.weight(1f))
+                    } else {
+                        Row(
+                            Modifier.padding(top = 16.dp).fillMaxWidth().height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            QuotaCard(
+                                "음성", R.drawable.ic_phone, snapshot.voice, HomeText::voiceMinutes, "분",
+                                Modifier.weight(1f),
+                            )
+                            QuotaCard("문자", R.drawable.ic_message, snapshot.sms, { "$it" }, "건", Modifier.weight(1f))
+                        }
+                        LineCard(
+                            planName = snapshot.planName, partnerName = snapshot.partnerName, phone = snapshot.phoneMasked,
+                            kinds = line?.let { HomeText.lineKinds(it) }, period = period, modifier = Modifier.padding(top = 12.dp),
+                        )
                     }
-                    LineCard(snapshot, period, Modifier.padding(top = 12.dp))
                 }
             }
             Footer(status, onAddWidget, Modifier.widthIn(max = MaxContentWidth).fillMaxWidth().padding(top = 16.dp))
@@ -214,7 +250,10 @@ private fun cappedSp(size: Int): TextUnit {
 
 private const val MAX_HERO_FONT_SCALE = 1.15f
 
-/** 위쪽 테마 색 영역: 제목줄(새로고침·설정), 남은 데이터 반원 계기판, 하루 사용량 안내 */
+/**
+ * 위쪽 테마 색 영역: 제목줄(새로고침·설정), 회선 칩(회선이 둘 이상일 때), 남은 데이터 반원 계기판, 하루 사용량 안내.
+ * 고른 회선을 볼 수 없으면 계기판 자리에 안내를 둔다.
+ */
 @Composable
 private fun Hero(
     data: Quota?,
@@ -222,6 +261,10 @@ private fun Hero(
     status: HomeStatus,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
+    lines: List<Line> = emptyList(),
+    selectedLine: Line? = null,
+    unavailable: Boolean = false,
+    onSelectLine: (String) -> Unit = {},
 ) {
     val colors = AldotTheme.colors
     Box(
@@ -256,17 +299,24 @@ private fun Hero(
                     Icon(painterResource(R.drawable.ic_settings), contentDescription = "설정", tint = OnAccent, modifier = Modifier.size(22.dp))
                 }
             }
-            Gauge(data, Modifier.padding(top = 6.dp))
-            if (pill != null) {
-                Text(
-                    pill, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OnAccent, textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .padding(top = 16.dp)
-                        .clip(RoundedCornerShape(50))
-                        // 흰 글자가 잘 읽히도록 밝은 바탕 대신 살짝 어두운 바탕 (대비 6.3:1 이상)
-                        .background(Color.Black.copy(alpha = 0.14f))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                )
+            if (lines.size >= 2) {
+                LineChips(lines, selectedLine?.entrId, onSelectLine)
+            }
+            if (unavailable) {
+                UnavailableHero()
+            } else {
+                Gauge(data, Modifier.padding(top = if (lines.size >= 2) 4.dp else 6.dp))
+                if (pill != null) {
+                    Text(
+                        pill, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OnAccent, textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .padding(top = 16.dp)
+                            .clip(RoundedCornerShape(50))
+                            // 흰 글자가 잘 읽히도록 밝은 바탕 대신 살짝 어두운 바탕 (대비 6.3:1 이상)
+                            .background(Color.Black.copy(alpha = 0.14f))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }
@@ -464,9 +514,123 @@ private fun QuotaCard(
     }
 }
 
-/** 회선 정보: 요금제(서버가 준 이름 그대로), 통신사, 번호, 이용 기간과 날짜 칸 */
+/**
+ * 회선 칩 줄. 가려진 번호의 가운데·끝 자리를 쓰고, 대표회선은 맨 앞에 '대표' 표시.
+ * 넘치면 옆으로 밀어서 본다 (색 영역 끝까지 밀리도록 좌우 여백을 줄 밖으로 뺀다).
+ * 볼 수 없는 회선은 흐리게 두지만 고를 수 있다 (고르면 안내가 나온다).
+ */
 @Composable
-private fun LineCard(snapshot: UsageSnapshot, period: UsagePeriod?, modifier: Modifier = Modifier) {
+private fun LineChips(lines: List<Line>, selectedId: String?, onSelect: (String) -> Unit) {
+    val accent = AldotTheme.colors.button
+    val listState = rememberLazyListState()
+    val selectedIndex = lines.indexOfFirst { it.entrId == selectedId }
+    // 고른 칩이 잘려 있으면 보이게 민다 (뒤쪽 회선을 마지막으로 보고 앱을 다시 열었을 때 등)
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex < 0) return@LaunchedEffect
+        val info = listState.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
+        val fullyVisible = item != null && item.offset >= info.viewportStartOffset && item.offset + item.size <= info.viewportEndOffset
+        if (!fullyVisible) listState.animateScrollToItem(selectedIndex)
+    }
+    LazyRow(
+        state = listState,
+        modifier = Modifier
+            .padding(top = 2.dp)
+            .layout { measurable, constraints ->
+                // 부모의 좌우 여백(20dp)까지 넓혀서 칩이 화면 끝까지 밀리게 한다
+                val extra = 40.dp.roundToPx()
+                val width = constraints.maxWidth + extra
+                val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
+            }
+            .selectableGroup(),
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(lines, key = { it.entrId }) { line ->
+            val selected = line.entrId == selectedId
+            val label = LineLabels.chip(line)
+            Box(
+                Modifier
+                    .height(44.dp)
+                    .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(line.entrId) })
+                    .semantics { contentDescription = if (line.representative) "대표회선 $label" else "회선 $label" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.16f))
+                        .alpha(if (line.queryable || selected) 1f else 0.6f)
+                        .padding(horizontal = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (line.representative) {
+                        Text(
+                            "대표", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color.White,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(if (selected) accent else Color.White.copy(alpha = 0.24f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                    Text(
+                        label, fontSize = 14.sp, lineHeight = 18.sp,
+                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                        color = if (selected) accent else OnAccent, maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 볼 수 없는 회선을 골랐을 때 계기판 자리 */
+@Composable
+private fun UnavailableHero() {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp).heightIn(min = 180.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(64.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_shield_off), contentDescription = null, tint = OnAccent, modifier = Modifier.size(30.dp))
+        }
+        Text(
+            "이 회선은 볼 수 없어요", fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.ExtraBold, color = OnAccent,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        Text(
+            "파트너사가 사용량 정보를 알닷에 주지 않는 요금제예요", fontSize = 14.sp, lineHeight = 21.sp, color = OnAccentSub,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp, start = 8.dp, end = 8.dp),
+        )
+    }
+}
+
+/** 볼 수 없는 회선: 어디서 확인하는지 */
+@Composable
+private fun UnavailableCard(line: Line, modifier: Modifier = Modifier) {
+    val colors = AldotTheme.colors
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.segment).padding(16.dp)) {
+        Text("사용량은 파트너사에서 확인해 주세요", fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = colors.text)
+        Text(
+            "${line.partnerName ?: "파트너사"} 고객센터나 홈페이지에서 볼 수 있어요. 이 회선은 위젯에도 놓을 수 없어요.",
+            fontSize = 13.sp, lineHeight = 20.sp, color = colors.sub, modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+/** 회선 정보: 요금제(서버가 준 이름 그대로), 통신사, 번호, (선불·자녀면) 구분, 이용 기간과 날짜 칸 */
+@Composable
+private fun LineCard(
+    planName: String?,
+    partnerName: String?,
+    phone: String?,
+    kinds: String?,
+    period: UsagePeriod?,
+    modifier: Modifier = Modifier,
+    showPeriod: Boolean = true,
+) {
     val colors = AldotTheme.colors
     Column(
         modifier
@@ -475,35 +639,42 @@ private fun LineCard(snapshot: UsageSnapshot, period: UsagePeriod?, modifier: Mo
             .border(BorderStroke(1.dp, colors.line), RoundedCornerShape(20.dp))
             .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 14.dp),
     ) {
-        InfoRow("요금제", snapshot.planName ?: "-")
+        InfoRow("요금제", planName ?: "-")
         InfoDivider()
-        InfoRow("통신사", HomeText.carrier(snapshot))
+        InfoRow("통신사", HomeText.carrier(partnerName))
         InfoDivider()
-        InfoRow("번호", snapshot.phoneMasked ?: "-")
-        InfoDivider()
-        if (period != null) {
-            Row(Modifier.padding(top = 12.dp)) {
-                Text("이용 기간", fontSize = 13.sp, color = colors.sub, modifier = Modifier.weight(1f))
-                Text(HomeText.periodRange(period), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
-            }
-            // 기간의 날마다 한 칸: 지난 날은 진하게, 오늘은 테마 색, 남은 날은 옅게
-            Row(Modifier.padding(top = 8.dp).fillMaxWidth().clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                repeat(period.totalDays) { i ->
-                    val day = i + 1
-                    val color = when {
-                        day < period.dayNumber -> colors.sub
-                        day == period.dayNumber -> colors.accent
-                        else -> colors.line
-                    }
-                    Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(2.dp)).background(color))
+        InfoRow("번호", phone ?: "-")
+        if (kinds != null) {
+            InfoDivider()
+            InfoRow("구분", kinds)
+        }
+        // 볼 수 없는 회선은 기간도 모른다. 그때는 기간 칸을 아예 두지 않는다
+        if (showPeriod) {
+            InfoDivider()
+            if (period != null) {
+                Row(Modifier.padding(top = 12.dp)) {
+                    Text("이용 기간", fontSize = 13.sp, color = colors.sub, modifier = Modifier.weight(1f))
+                    Text(HomeText.periodRange(period), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
                 }
+                // 기간의 날마다 한 칸: 지난 날은 진하게, 오늘은 테마 색, 남은 날은 옅게
+                Row(Modifier.padding(top = 8.dp).fillMaxWidth().clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    repeat(period.totalDays) { i ->
+                        val day = i + 1
+                        val color = when {
+                            day < period.dayNumber -> colors.sub
+                            day == period.dayNumber -> colors.accent
+                            else -> colors.line
+                        }
+                        Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(2.dp)).background(color))
+                    }
+                }
+                Row(Modifier.padding(top = 6.dp)) {
+                    Text("오늘 ${period.dayNumber}일째", fontSize = 12.sp, color = colors.muted, modifier = Modifier.weight(1f))
+                    Text(HomeText.daysLeft(period), fontSize = 12.sp, color = colors.muted)
+                }
+            } else {
+                Text("이용 기간 정보 없음", fontSize = 13.sp, color = colors.muted, modifier = Modifier.padding(top = 12.dp))
             }
-            Row(Modifier.padding(top = 6.dp)) {
-                Text("오늘 ${period.dayNumber}일째", fontSize = 12.sp, color = colors.muted, modifier = Modifier.weight(1f))
-                Text(HomeText.daysLeft(period), fontSize = 12.sp, color = colors.muted)
-            }
-        } else {
-            Text("이용 기간 정보 없음", fontSize = 13.sp, color = colors.muted, modifier = Modifier.padding(top = 12.dp))
         }
     }
 }

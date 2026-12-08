@@ -22,9 +22,15 @@ enum class SyncStatus {
     ERROR,
 }
 
-/** 앱 화면과 위젯이 함께 보는 상태. 마지막 성공 스냅샷과 마지막 시도 결과를 같이 들고 있다. */
+/**
+ * 앱 화면과 위젯이 함께 보는 상태. 마지막 성공 스냅샷과 마지막 시도 결과를 같이 들고 있다.
+ *
+ * 회선이 여러 개면 lines에 모든 회선, snapshots에 회선별 사용량(entrId → 스냅샷)이 있다.
+ * snapshot은 대표회선의 사용량이다. 1.0.x에서 저장한 상태(snapshot만 있음)도 그대로 읽히도록 남겨 둔다.
+ */
 @Serializable
 data class UsageState(
+    /** 대표회선의 마지막 사용량 */
     val snapshot: UsageSnapshot? = null,
     val status: SyncStatus = SyncStatus.NEVER,
     val errorMessage: String? = null,
@@ -32,7 +38,22 @@ data class UsageState(
     val refreshingSince: Long? = null,
     /** 마지막으로 새로고침을 직접 누른 시각 (1분 제한, RefreshPolicy) */
     val lastRequestedAt: Long? = null,
-)
+    /** 계정의 회선 목록 (대표회선이 맨 앞). 1.0.x에서 저장한 상태에는 없다 */
+    val lines: List<Line> = emptyList(),
+    /** 회선별 마지막 사용량. 볼 수 없는 회선은 없다 */
+    val snapshots: Map<String, UsageSnapshot> = emptyMap(),
+) {
+    val representative: Line? get() = lines.firstOrNull { it.representative } ?: lines.firstOrNull()
+
+    /** 회선이 둘 이상인 계정인지 (회선 칩·위젯 회선 고르기를 보여 줄지) */
+    val multiLine: Boolean get() = lines.size >= 2
+
+    fun line(entrId: String?): Line? = entrId?.let { id -> lines.firstOrNull { it.entrId == id } }
+
+    /** 그 회선의 사용량. null이면 대표회선 (회선 목록이 없던 1.0.x 상태도 여기서 대표회선 값이 나온다) */
+    fun snapshotFor(entrId: String?): UsageSnapshot? =
+        if (entrId == null) representative?.let { snapshots[it.entrId] } ?: snapshot else snapshots[entrId]
+}
 
 // 파일 하나당 DataStore 인스턴스는 프로세스에 하나만 있어야 한다. 최상위 위임 프로퍼티로 만드는 게 표준 방식이다.
 private val Context.usageDataStore: DataStore<Preferences> by preferencesDataStore(name = "usage")

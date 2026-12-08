@@ -1,6 +1,5 @@
 package io.github.guest01.aldotwidget.data
 
-import io.github.guest01.aldotwidget.data.api.LineDto
 import io.github.guest01.aldotwidget.data.api.RealTimeResponse
 import io.github.guest01.aldotwidget.data.api.UsageItemDto
 import kotlinx.serialization.KSerializer
@@ -36,10 +35,10 @@ data class UsageSnapshot(
     val fetchedAt: Instant,
 )
 
-fun RealTimeResponse.toSnapshot(line: LineDto, fetchedAt: Instant) = UsageSnapshot(
-    phoneMasked = line.encnTlno,
-    partnerName = line.mvnopPtnNm,
-    planName = line.ppNm,
+fun RealTimeResponse.toSnapshot(line: Line, fetchedAt: Instant) = UsageSnapshot(
+    phoneMasked = line.phoneMasked,
+    partnerName = line.partnerName,
+    planName = line.planName,
     periodStart = firstDay,
     periodEnd = lastDay,
     remainDays = remainDay,

@@ -10,6 +10,7 @@ import io.github.guest01.aldotwidget.data.ErrorText
 import io.github.guest01.aldotwidget.data.Quota
 import io.github.guest01.aldotwidget.data.SyncStatus
 import io.github.guest01.aldotwidget.data.UsageState
+import io.github.guest01.aldotwidget.data.api.FakeLinesInterceptor
 import io.github.guest01.aldotwidget.data.sampleSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,7 @@ import java.time.temporal.TemporalAdjusters
  * - onboarding: 첫 실행 안내만 처음부터 다시 (지금 상태는 그대로)
  * - fresh: 처음 설치한 상태 (환영 화면부터, 로그인 화면은 실제 알닷 사이트)
  * - off: 샘플 모드를 끄고 저장된 사용량을 지운다 (다시 실제 로그인이 필요하다)
+ * - lines / lines-off: 가짜 다회선을 켜고 끈다 (실제 로그인 필요, 샘플 모드는 꺼진다. FakeLinesInterceptor 참고)
  * - notify: 실제 알림 세 가지(로그인 만료, 새 버전, 업데이트 완료)를 띄워 본다. 로그인·데이터는 그대로
  *
  * 다른 앱이 보내지 못하도록 매니페스트에서 수신 권한을 DUMP로 막았다 (adb shell은 이 권한이 있다).
@@ -50,7 +52,7 @@ class DemoReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             try {
-                apply(container, state)
+                apply(context.applicationContext, container, state)
                 Log.i(TAG, "demo state=$state")
             } finally {
                 pending.finish()
@@ -58,7 +60,7 @@ class DemoReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun apply(container: AppContainer, state: String) {
+    private suspend fun apply(context: Context, container: AppContainer, state: String) {
         val settings = container.settingsStore
         val store = container.usageStore
         val now = System.currentTimeMillis()
@@ -73,6 +75,13 @@ class DemoReceiver : BroadcastReceiver() {
                 store.update { UsageState() }
             }
             "onboarding" -> settings.setOnboardingCompleted(false)
+            // 가짜 다회선은 실제 서버 응답을 고치는 방식이라 샘플 모드를 끄고, 바로 다시 조회한다
+            "lines", "lines-off" -> {
+                FakeLinesInterceptor.setEnabled(context, state == "lines")
+                settings.setDemoMode(false)
+                container.usageSync.refresh()
+                return
+            }
             "notify" -> {
                 // 같은 종류는 한 자리에 덮어쓰이므로(업데이트 두 가지는 같은 번호) 새 버전 → 업데이트 완료 순서로 잠깐 띄운다
                 container.notifier.notifyNeedLogin()

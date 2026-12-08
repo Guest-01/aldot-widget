@@ -28,6 +28,7 @@ import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity as actionStartIntent
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -51,6 +52,7 @@ import androidx.glance.text.TextStyle
 import io.github.guest01.aldotwidget.AldotApp
 import io.github.guest01.aldotwidget.MainActivity
 import io.github.guest01.aldotwidget.R
+import io.github.guest01.aldotwidget.data.LineLabels
 import io.github.guest01.aldotwidget.data.Quota
 import io.github.guest01.aldotwidget.data.RefreshPolicy
 import io.github.guest01.aldotwidget.data.SyncStatus
@@ -87,13 +89,16 @@ class UsageWidget : GlanceAppWidget() {
         // 런처가 알려 준 실제 크기 (레이아웃 기준값을 정할 때 참고). adb logcat -s AldotWidget
         Log.d(TAG, "sizes=${GlanceAppWidgetManager(context).getAppWidgetSizes(id)}")
         val container = (context.applicationContext as AldotApp).container
-        // 처음 그릴 때부터 고른 색이 나오도록 설정을 먼저 읽어 둔다
+        // 처음 그릴 때부터 고른 색과 회선이 나오도록 먼저 읽어 둔다
         val initialSettings = container.settingsStore.current()
+        val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
+        val initialLine = container.lineChoices.widgetLineNow(appWidgetId)
         provideContent {
             val state by container.usageStore.state.collectAsState(initial = null)
             val settings by container.settingsStore.settings.collectAsState(initial = initialSettings)
+            val lineId by container.lineChoices.widgetLine(appWidgetId).collectAsState(initial = initialLine)
             CompositionLocalProvider(LocalAccent provides accentOf(settings.themeColor)) {
-                UsageWidgetContent(state)
+                UsageWidgetContent(state, lineId, appWidgetId)
             }
         }
     }
@@ -129,14 +134,30 @@ private val LocalAccent = staticCompositionLocalOf { accentOf(ThemeColor.DEFAULT
 
 private fun accentOf(color: ThemeColor) = ColorProvider(day = Color(color.day), night = Color(color.night))
 
-/** 아래쪽 상태 줄에 필요한 값 */
-private class WidgetStatus(val failed: Boolean, val refreshing: Boolean, val long: String, val short: String)
+/**
+ * 아래쪽 상태 줄에 필요한 값.
+ * compact는 2×1용: 회선 끝자리가 붙으면 "34** · 20:08 기준"이 좁은 2칸(≈179dp)에서 잘려서 "기준"을 뺀다.
+ */
+private class WidgetStatus(val failed: Boolean, val refreshing: Boolean, val long: String, val short: String, val compact: String)
 
+/**
+ * @param lineId 이 위젯에 고른 회선. null이면 대표회선 (회선이 하나뿐이거나 1.0.x에서 놓은 위젯)
+ * @param appWidgetId 회선을 다시 고르는 화면을 열 때 쓴다. 위젯 목록 미리보기에서는 null
+ */
 @Composable
-private fun UsageWidgetContent(state: UsageState?) {
+private fun UsageWidgetContent(state: UsageState?, lineId: String? = null, appWidgetId: Int? = null) {
     val size = LocalSize.current
     val layout = WidgetLayout.of(size)
     val tiny = layout == WidgetLayout.TINY
+    val context = LocalContext.current
+    val chosen = state?.line(lineId)
+    // 고른 회선이 목록에서 사라졌거나(해지 등) 볼 수 없는 회선이 됐으면 다시 고르게 한다.
+    // 회선이 하나만 남았으면 고를 게 없으므로 그 회선(대표회선)을 그대로 보여 준다
+    val missing = lineId != null && state != null && state.multiLine && chosen == null
+    val unavailable = chosen != null && !chosen.queryable
+    val repick = (missing || unavailable) && appWidgetId != null
+    val line = chosen ?: state?.representative
+    val tag = if (state != null && line != null) LineLabels.widgetTag(line, state.lines) else null
 
     Box(
         modifier = GlanceModifier
@@ -144,22 +165,31 @@ private fun UsageWidgetContent(state: UsageState?) {
             .appWidgetBackground()
             .background(WidgetColors.card)
             .launcherCorner()
-            .clickable(actionStartActivity<MainActivity>()),
+            .clickable(
+                if (repick) actionStartIntent(LinePickerActivity.intent(context, appWidgetId!!))
+                else actionStartActivity<MainActivity>(),
+            ),
     ) {
-        val snapshot = state?.snapshot
+        val snapshot = state?.snapshotFor(chosen?.entrId)
         when {
             // 위젯 글자는 줄바꿈 규칙을 정할 수 없어서 1×1에서는 한 줄에 들어가는 짧은 문구를 쓴다
             state == null -> Message(tiny, if (tiny) "불러오는 중" else "불러오는 중…")
             state.status == SyncStatus.NEED_LOGIN ->
                 if (tiny) Message(true, "로그인 필요", "눌러서 열기") else Message(false, "로그인이 필요해요", "눌러서 앱 열기")
+            missing ->
+                if (tiny) Message(true, "회선 없음", "눌러서 고르기") else Message(false, "회선을 찾을 수 없어요", "눌러서 다시 고르기")
+            unavailable ->
+                if (tiny) Message(true, "볼 수 없음", "눌러서 고르기") else Message(false, "이 회선은 볼 수 없어요", "눌러서 다시 고르기")
             snapshot == null && state.status == SyncStatus.ERROR ->
                 if (tiny) Message(true, "갱신 실패", "눌러서 열기") else Message(false, "불러오지 못했어요", "눌러서 앱 열기")
+            // 고른 회선의 값이 아직 없다 (방금 고른 회선을 처음 조회하는 중 등)
+            snapshot == null && chosen != null -> Message(tiny, if (tiny) "불러오는 중" else "불러오는 중…")
             snapshot == null -> {
                 val appName = LocalContext.current.getString(R.string.app_name)
                 if (tiny) Message(true, appName, "눌러서 시작") else Message(false, appName, "눌러서 로그인")
             }
             else -> {
-                val status = statusOf(snapshot, state)
+                val status = statusOf(snapshot, state, tag)
                 when (layout) {
                     WidgetLayout.TINY -> Tiny(snapshot, status, size)
                     WidgetLayout.COMPACT -> Compact(snapshot, status, size)
@@ -173,7 +203,8 @@ private fun UsageWidgetContent(state: UsageState?) {
     }
 }
 
-private fun statusOf(snapshot: UsageSnapshot, state: UsageState): WidgetStatus {
+/** @param tag 회선이 여러 개면 시각 줄 앞에 붙는 번호 끝자리 (예: "34**"). 1×1의 짧은 글자에는 붙이지 않는다 */
+private fun statusOf(snapshot: UsageSnapshot, state: UsageState, tag: String?): WidgetStatus {
     val now = Instant.now()
     val zone = ZoneId.systemDefault()
     val failed = state.status == SyncStatus.ERROR
@@ -181,8 +212,13 @@ private fun statusOf(snapshot: UsageSnapshot, state: UsageState): WidgetStatus {
     return WidgetStatus(
         failed = failed,
         refreshing = refreshing,
-        long = WidgetText.long(snapshot.fetchedAt, failed, refreshing, now, zone),
+        long = WidgetText.withTag(tag, WidgetText.long(snapshot.fetchedAt, failed, refreshing, now, zone)),
         short = WidgetText.short(snapshot.fetchedAt, failed, refreshing, now, zone),
+        compact = if (tag == null) {
+            WidgetText.long(snapshot.fetchedAt, failed, refreshing, now, zone)
+        } else {
+            WidgetText.withTag(tag, WidgetText.short(snapshot.fetchedAt, failed, refreshing, now, zone))
+        },
     )
 }
 
@@ -249,7 +285,7 @@ private fun Compact(snapshot: UsageSnapshot, status: WidgetStatus, size: DpSize)
                     Text(" $unit", style = valueStyle(13), maxLines = 1, modifier = GlanceModifier.padding(bottom = 2.dp))
                 }
             }
-            StatusLine(status)
+            StatusLine(status, status.compact)
         }
     }
 }
@@ -337,13 +373,13 @@ private fun QuotaRow(label: String, quota: Quota?, format: (Long) -> String, bar
 
 /** 상태 줄: 실패면 경고 아이콘 + 빨간 글자, 아니면 회색 글자 */
 @Composable
-private fun StatusLine(status: WidgetStatus) {
+private fun StatusLine(status: WidgetStatus, text: String = status.long) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (status.failed && !status.refreshing) {
             WarningIcon(11.dp)
             Spacer(GlanceModifier.width(3.dp))
         }
-        Text(status.long, style = statusStyle(status), maxLines = 1)
+        Text(text, style = statusStyle(status), maxLines = 1)
     }
 }
 

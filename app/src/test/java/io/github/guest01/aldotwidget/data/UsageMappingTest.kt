@@ -1,7 +1,6 @@
 package io.github.guest01.aldotwidget.data
 
 import io.github.guest01.aldotwidget.data.api.AldotJson
-import io.github.guest01.aldotwidget.data.api.LineDto
 import io.github.guest01.aldotwidget.data.api.RealTimeResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -20,7 +19,7 @@ class UsageMappingTest {
          "useRingList":null,"overDataValue":null}
     """.trimIndent()
 
-    private val line = LineDto(entrId = "1", xuserId = "2", encnTlno = "010-12**-34**", mvnopPtnNm = "티플러스", ppNm = "요금제")
+    private val line = Line(entrId = "1", xuserId = "2", phoneMasked = "010-12**-34**", partnerName = "티플러스", planName = "요금제")
 
     @Test
     fun `실제 응답을 스냅샷으로 바꾼다`() {
