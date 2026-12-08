@@ -42,7 +42,7 @@ fun RealTimeResponse.toSnapshot(line: Line, fetchedAt: Instant) = UsageSnapshot(
     periodStart = firstDay,
     periodEnd = lastDay,
     remainDays = remainDay,
-    data = pureDataItems(useDataList).sumQuota(),
+    data = pureDataItems(useDataList).sumQuota()?.let { if (line.prepaid) it.bytesToKb() else it },
     voice = useVoicList.sumQuota(),
     sms = useSmsList.sumQuota(),
     fetchedAt = fetchedAt,
@@ -67,6 +67,9 @@ internal fun pureDataItems(items: List<UsageItemDto>?): List<UsageItemDto> {
 private val TETHERING_WORDS = listOf("테더링", "핫스팟")
 
 private fun UsageItemDto.normalizedName() = itemName.orEmpty().filterNot { it.isWhitespace() }.lowercase()
+
+/** 선불 회선은 데이터 값을 KB가 아니라 바이트로 보낸다 (알닷 사이트도 선불이면 1024를 곱하지 않는다) */
+private fun Quota.bytesToKb() = Quota(total = total / 1024, used = used / 1024)
 
 /**
  * 한 종류 안에 항목이 여러 개일 수 있다 (기본 제공 + 이월/추가 데이터 등). 숫자로 읽히는 항목만 합산한다.

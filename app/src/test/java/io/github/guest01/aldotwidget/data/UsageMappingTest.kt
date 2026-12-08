@@ -80,6 +80,19 @@ class UsageMappingTest {
     }
 
     @Test
+    fun `선불 회선의 데이터는 바이트라서 KB로 바꾼다`() {
+        val json = """{"useDataList":[{"order":1,"alloValue":"2147483648","useValue":"1073741824"}],
+            "useVoicList":[{"alloValue":"600","useValue":"60"}]}"""
+        val snapshot = AldotJson.decodeFromString<RealTimeResponse>(json)
+            .toSnapshot(line.copy(prepaid = true), Instant.EPOCH)
+
+        assertEquals(Quota(total = 2L * 1024 * 1024, used = 1024L * 1024), snapshot.data)
+        assertEquals("2.0 GB", UsageFormat.dataKb(snapshot.data!!.total))
+        // 음성·문자는 단위가 같다
+        assertEquals(Quota(total = 600, used = 60), snapshot.voice)
+    }
+
+    @Test
     fun `사이트와 같은 표기로 바꾼다`() {
         assertEquals("2.9 GB", UsageFormat.dataKb(3044253))
         assertEquals("2.1 GB", UsageFormat.dataKb(2192504))

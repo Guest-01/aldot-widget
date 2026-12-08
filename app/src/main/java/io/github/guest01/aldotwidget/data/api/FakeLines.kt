@@ -130,24 +130,25 @@ object FakeLines {
 
     /**
      * 실제 회선 응답을 바탕으로 데이터 값만 바꾼다.
-     * [Fake.tethering]이면 테더링 항목을 덧붙인다.
+     * 선불 회선은 실제 서버처럼 바이트 단위로 보내고, [Fake.tethering]이면 테더링 항목을 덧붙인다.
      */
     fun rewriteRealTime(body: String, fake: Fake): String {
         val (totalKb, usedKb) = fake.dataKb ?: return body
+        val unit = if (fake.prepaid) 1024 else 1
         val root = AldotJson.parseToJsonElement(body).jsonObject
         val item = (root["useDataList"] as? JsonArray)?.firstOrNull()?.jsonObject ?: return body
         val main = JsonObject(
             item + mapOf(
-                "alloValue" to JsonPrimitive(totalKb.toString()),
-                "useValue" to JsonPrimitive(usedKb.toString()),
+                "alloValue" to JsonPrimitive((totalKb * unit).toString()),
+                "useValue" to JsonPrimitive((usedKb * unit).toString()),
             ),
         )
         val tethering = JsonObject(
             item + mapOf(
                 "order" to JsonPrimitive((item["order"]?.toString()?.toIntOrNull() ?: 1) + 1),
                 "itemName" to JsonPrimitive("테더링 데이터"),
-                "alloValue" to JsonPrimitive(totalKb.toString()),
-                "useValue" to JsonPrimitive((usedKb / 3).toString()),
+                "alloValue" to JsonPrimitive((totalKb * unit).toString()),
+                "useValue" to JsonPrimitive((usedKb / 3 * unit).toString()),
             ),
         )
         val items = if (fake.tethering) listOf(main, tethering) else listOf(main)

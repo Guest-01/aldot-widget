@@ -60,6 +60,15 @@ class FakeLinesTest {
         assertEquals("3484", parsed.useVoicList!!.single().alloValue)
         assertEquals(5, parsed.remainDay)
     }
+
+    @Test
+    fun `선불 가짜 회선은 데이터를 바이트로 보낸다`() {
+        val realTime = """{"useDataList":[{"itemName":"월 기본","alloValue":"1","useValue":"0"}]}"""
+        val fake = FakeLines.byId("FAKE00000003")!!
+        val parsed = AldotJson.decodeFromString(RealTimeResponse.serializer(), FakeLines.rewriteRealTime(realTime, fake))
+        assertEquals((fake.dataKb!!.first * 1024).toString(), parsed.useDataList!!.single().alloValue)
+    }
+
     @Test
     fun `가짜가 아닌 회선 ID는 찾지 않는다`() {
         assertNull(FakeLines.byId("500012345678"))
