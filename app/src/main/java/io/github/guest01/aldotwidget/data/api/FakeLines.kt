@@ -94,6 +94,8 @@ object FakeLines {
         val child: Boolean = false,
         /** 데이터 제공량·사용량 (KB). null이면 실제 응답 그대로 */
         val dataKb: Pair<Long, Long>? = null,
+        /** 기본 데이터와 같은 크기의 "테더링 데이터" 항목을 하나 더 붙인다 (앱은 합산에서 빼야 한다) */
+        val tethering: Boolean = false,
     )
 
     private const val GB = 1024L * 1024
@@ -101,7 +103,7 @@ object FakeLines {
     /** 목록 순서: [일반, 실제(대표), 정보 미제공, 선불·자녀] */
     val all = listOf(
         Fake("FAKE00000001", "FAKEX00001", "010-55**-12**", "헬로모바일", "[헬로모바일] LTE 데이터 15GB",
-            dataKb = 15 * GB to 6 * GB + 300 * 1024),
+            dataKb = 15 * GB to 6 * GB + 300 * 1024, tethering = true),
         Fake("FAKE00000002", "FAKEX00002", "010-77**-34**", "가상통신", "[가상통신] 정보 미제공 요금제",
             notProvided = true),
         Fake("FAKE00000003", "FAKEX00003", "010-33**-56**", "티플러스", "[티플러스] 선불 자녀 데이터 2GB",
@@ -126,15 +128,30 @@ object FakeLines {
         return rewritten.toString() to (realId to realX)
     }
 
-    /** 실제 회선 응답을 바탕으로 데이터 값만 바꾼다. */
+    /**
+     * 실제 회선 응답을 바탕으로 데이터 값만 바꾼다.
+     * [Fake.tethering]이면 테더링 항목을 덧붙인다.
+     */
     fun rewriteRealTime(body: String, fake: Fake): String {
-        val (total, used) = fake.dataKb ?: return body
+        val (totalKb, usedKb) = fake.dataKb ?: return body
         val root = AldotJson.parseToJsonElement(body).jsonObject
         val item = (root["useDataList"] as? JsonArray)?.firstOrNull()?.jsonObject ?: return body
-        val changed = JsonObject(
-            item + mapOf("alloValue" to JsonPrimitive(total.toString()), "useValue" to JsonPrimitive(used.toString())),
+        val main = JsonObject(
+            item + mapOf(
+                "alloValue" to JsonPrimitive(totalKb.toString()),
+                "useValue" to JsonPrimitive(usedKb.toString()),
+            ),
         )
-        return JsonObject(root + ("useDataList" to JsonArray(listOf(changed)))).toString()
+        val tethering = JsonObject(
+            item + mapOf(
+                "order" to JsonPrimitive((item["order"]?.toString()?.toIntOrNull() ?: 1) + 1),
+                "itemName" to JsonPrimitive("테더링 데이터"),
+                "alloValue" to JsonPrimitive(totalKb.toString()),
+                "useValue" to JsonPrimitive((usedKb / 3).toString()),
+            ),
+        )
+        val items = if (fake.tethering) listOf(main, tethering) else listOf(main)
+        return JsonObject(root + ("useDataList" to JsonArray(items))).toString()
     }
 
     private fun fakeLine(real: JsonObject, fake: Fake): JsonObject = buildJsonObject {

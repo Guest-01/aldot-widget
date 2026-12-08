@@ -57,6 +57,8 @@ data class RealTimeResponse(
  */
 @Serializable
 data class UsageItemDto(
+    /** 사이트가 항목을 늘어놓는 순서. 가장 작은 것이 기본 제공 항목이다 */
+    val order: Int? = null,
     val itemName: String? = null,
     val svcTypCd: String? = null,
     val svcUnitCd: String? = null,

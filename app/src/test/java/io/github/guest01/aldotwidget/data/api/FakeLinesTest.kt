@@ -51,14 +51,15 @@ class FakeLinesTest {
             "useVoicList":[{"alloValue":"3484","useValue":"297"}]}"""
         val fake = FakeLines.byId("FAKE00000001")!!
         val parsed = AldotJson.decodeFromString(RealTimeResponse.serializer(), FakeLines.rewriteRealTime(realTime, fake))
-        val data = parsed.useDataList!!.single()
+        val (data, tethering) = parsed.useDataList!!
         assertEquals(fake.dataKb!!.first.toString(), data.alloValue)
         assertEquals(fake.dataKb!!.second.toString(), data.useValue)
         assertEquals("월 기본", data.itemName)
+        // 첫 번째 가짜 회선에는 테더링 항목이 덧붙는다
+        assertEquals("테더링 데이터", tethering.itemName)
         assertEquals("3484", parsed.useVoicList!!.single().alloValue)
         assertEquals(5, parsed.remainDay)
     }
-
     @Test
     fun `가짜가 아닌 회선 ID는 찾지 않는다`() {
         assertNull(FakeLines.byId("500012345678"))

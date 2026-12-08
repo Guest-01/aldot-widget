@@ -49,6 +49,37 @@ class UsageMappingTest {
     }
 
     @Test
+    fun `테더링·핫스팟·QoS 항목은 남은 데이터에 더하지 않는다`() {
+        val json = """
+            {"useDataList":[
+              {"order":3,"itemName":"핫스팟 제공량","alloValue":"300","useValue":"30"},
+              {"order":1,"itemName":"월 기본 제공 데이터","alloValue":"1000","useValue":"100"},
+              {"order":2,"itemName":"테더링 데이터","alloValue":"1000","useValue":"40"},
+              {"order":4,"itemName":"이월 데이터","alloValue":"500","useValue":"50"},
+              {"order":5,"itemName":"QoS","alloValue":"9999","useValue":"0"},
+              {"order":6,"itemName":"Hot Spot 테 더 링","alloValue":"10","useValue":"1"}
+            ]}
+        """.trimIndent()
+        val snapshot = AldotJson.decodeFromString<RealTimeResponse>(json).toSnapshot(line, Instant.EPOCH)
+
+        // 기본 1000 + 이월 500만 남는다
+        assertEquals(Quota(total = 1500, used = 150), snapshot.data)
+    }
+
+    @Test
+    fun `맨 앞 항목은 이름에 테더링이 있어도 빼지 않는다`() {
+        val json = """
+            {"useDataList":[
+              {"order":2,"itemName":"테더링","alloValue":"200","useValue":"20"},
+              {"order":1,"itemName":"기본 데이터(테더링 포함)","alloValue":"1000","useValue":"100"}
+            ]}
+        """.trimIndent()
+        val snapshot = AldotJson.decodeFromString<RealTimeResponse>(json).toSnapshot(line, Instant.EPOCH)
+
+        assertEquals(Quota(total = 1000, used = 100), snapshot.data)
+    }
+
+    @Test
     fun `사이트와 같은 표기로 바꾼다`() {
         assertEquals("2.9 GB", UsageFormat.dataKb(3044253))
         assertEquals("2.1 GB", UsageFormat.dataKb(2192504))

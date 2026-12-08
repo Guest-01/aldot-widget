@@ -42,11 +42,31 @@ fun RealTimeResponse.toSnapshot(line: Line, fetchedAt: Instant) = UsageSnapshot(
     periodStart = firstDay,
     periodEnd = lastDay,
     remainDays = remainDay,
-    data = useDataList.sumQuota(),
+    data = pureDataItems(useDataList).sumQuota(),
     voice = useVoicList.sumQuota(),
     sms = useSmsList.sumQuota(),
     fetchedAt = fetchedAt,
 )
+
+/**
+ * 남은 데이터에 더할 항목만 고른다.
+ * - "QoS" 항목은 뺀다 (알닷 사이트도 합계에서 뺀다)
+ * - 테더링·핫스팟 항목은 뺀다. 대개 기본 데이터 안에서 쓸 수 있는 한도라, 더하면 같은 양을 두 번 센다.
+ *   응답에 테더링을 가리는 필드가 없어서 이름으로 판단한다
+ * - 단, 맨 앞(기본 제공) 항목은 이름이 "…(테더링 포함)"처럼 오더라도 빼지 않는다
+ */
+internal fun pureDataItems(items: List<UsageItemDto>?): List<UsageItemDto> {
+    val kept = items.orEmpty()
+        .filterNot { it.normalizedName() == "qos" }
+        .sortedBy { it.order ?: Int.MAX_VALUE }
+    return kept.filterIndexed { index, item ->
+        index == 0 || TETHERING_WORDS.none { it in item.normalizedName() }
+    }
+}
+
+private val TETHERING_WORDS = listOf("테더링", "핫스팟")
+
+private fun UsageItemDto.normalizedName() = itemName.orEmpty().filterNot { it.isWhitespace() }.lowercase()
 
 /**
  * 한 종류 안에 항목이 여러 개일 수 있다 (기본 제공 + 이월/추가 데이터 등). 숫자로 읽히는 항목만 합산한다.
